@@ -109,7 +109,10 @@ def read_config() -> dict[str, str]:
     config: dict[str, str] = {}
     if not CONFIG_FILE.exists():
         return config
-    for line in CONFIG_FILE.read_text(encoding="utf-8").splitlines():
+    # 'utf-8-sig' strips a leading BOM if present. Windows PowerShell 5.1's
+    # Set-Content -Encoding UTF8 writes a UTF-8 BOM, which would otherwise be
+    # read as part of the first key name (the BOM prefixes "SOURCE_URL") and never match.
+    for line in CONFIG_FILE.read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
