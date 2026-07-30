@@ -201,12 +201,37 @@ if (Test-Path $WatcherPath) {
             -ErrorAction Stop | Out-Null
         $watcherRegistered = $true
     } catch {
-        Warn "Could not register cowork watcher task: $_"
-        Warn "The daily context sync is installed and unaffected."
-        Warn "Cowork context injection will NOT run automatically on this machine."
-        Warn "This usually means the watcher's at-logon trigger needs elevation -"
-        Warn "re-run this installer from an elevated PowerShell (Run as Administrator)"
-        Warn "to enable it, or start it manually:  python `"$WatcherPath`""
+        # Rebuild the exact command to re-run, so the user only has to paste it.
+        # Use the full script path ($PSCommandPath) because an elevated PowerShell
+        # opens in C:\Windows\System32, not the folder they downloaded this to.
+        # Use the full script path ($PSCommandPath) because an elevated PowerShell
+        # opens in C:\Windows\System32, not the folder they downloaded this to.
+        # We echo the real key so this is a true zero-thought copy-paste: the
+        # CONTEXT_API_KEY is a low-value, read-only shared key (it only fetches
+        # context files via the Worker; the sensitive GitHub PAT stays server-side),
+        # so it appearing in console/scrollback is not a meaningful exposure.
+        $scriptPath = if ($PSCommandPath) { $PSCommandPath } else { $InstallPath }
+        $reRun = "& `"$scriptPath`""
+        if ($Key -ne "") { $reRun += " -Key `"$Key`"" }
+        $reRun += " -Url `"$Url`""
+
+        Warn "Could not register the cowork watcher task (Access is denied)."
+        Warn ""
+        Warn "Good news: the daily context sync IS installed and working."
+        Warn "Only the cowork watcher needs Administrator rights on this machine,"
+        Warn "so cowork sessions won't get org context until you finish this step:"
+        Warn ""
+        Warn "  1. Press the Windows key, then type:  powershell"
+        Warn "  2. In the results, RIGHT-CLICK 'Windows PowerShell'"
+        Warn "     and choose 'Run as administrator'."
+        Warn "  3. Click 'Yes' on the 'User Account Control' pop-up."
+        Warn "  4. Copy the line below, paste it into that new (blue) window"
+        Warn "     (right-click pastes), and press Enter:"
+        Warn ""
+        Warn "     $reRun"
+        Warn ""
+        Warn "That re-runs this installer with admin rights and registers the watcher."
+        Warn "(Nothing else changes - it's safe to run again.)"
     }
 
     if ($watcherRegistered) {

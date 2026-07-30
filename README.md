@@ -376,6 +376,6 @@ watch_cowork_sessions.py [options]
 | Linux: cowork watcher not running | `systemctl --user status akka-claude-cowork-watcher.service` |
 | Windows: sync task not running | Task Scheduler → `ClaudeContextSync` → History tab |
 | Windows: cowork watcher not running | Task Scheduler → `ClaudeCoworkWatcher` → History tab |
-| Windows: watcher task registration `Access is denied` (`0x80070005`) | The at-logon watcher trigger can require elevation. Re-run `install.ps1` from an elevated PowerShell (Run as Administrator). The daily `ClaudeContextSync` task is unaffected and still installs. |
+| Windows: watcher task registration `Access is denied` (`0x80070005`) | The at-logon watcher trigger needs elevation. The installer prints step-by-step "Run as administrator" instructions and the exact command to paste — follow those. (Short version: Start → type `powershell` → right-click *Windows PowerShell* → *Run as administrator* → paste the command the installer showed.) The daily `ClaudeContextSync` task is unaffected and still installs. |
 | Windows: `install.ps1` won't parse / `Missing closing '}'` | You're on Windows PowerShell 5.1 with an edited copy that introduced non-ASCII characters. Keep the script ASCII-only, or save it as UTF-8 **with BOM**. |
 | Worker cron not firing | Cloudflare dashboard → Workers → `claude-context-sync` → Cron Triggers |
