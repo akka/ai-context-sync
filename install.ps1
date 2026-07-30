@@ -206,12 +206,13 @@ if (Test-Path $WatcherPath) {
         # opens in C:\Windows\System32, not the folder they downloaded this to.
         # Use the full script path ($PSCommandPath) because an elevated PowerShell
         # opens in C:\Windows\System32, not the folder they downloaded this to.
-        # Show a <KEY> placeholder rather than the real key: this message is the
-        # one most likely to be screenshotted for help, and we don't want the key
-        # ending up in a screenshot or chat.
+        # We echo the real key so this is a true zero-thought copy-paste: the
+        # CONTEXT_API_KEY is a low-value, read-only shared key (it only fetches
+        # context files via the Worker; the sensitive GitHub PAT stays server-side),
+        # so it appearing in console/scrollback is not a meaningful exposure.
         $scriptPath = if ($PSCommandPath) { $PSCommandPath } else { $InstallPath }
         $reRun = "& `"$scriptPath`""
-        if ($Key -ne "") { $reRun += " -Key `"<paste the same key from IT>`"" }
+        if ($Key -ne "") { $reRun += " -Key `"$Key`"" }
         $reRun += " -Url `"$Url`""
 
         Warn "Could not register the cowork watcher task (Access is denied)."
@@ -224,8 +225,8 @@ if (Test-Path $WatcherPath) {
         Warn "  2. In the results, RIGHT-CLICK 'Windows PowerShell'"
         Warn "     and choose 'Run as administrator'."
         Warn "  3. Click 'Yes' on the 'User Account Control' pop-up."
-        Warn "  4. Paste this into that new (blue) window - right-click pastes -"
-        Warn "     replace <paste the same key from IT> with your key, then Enter:"
+        Warn "  4. Copy the line below, paste it into that new (blue) window"
+        Warn "     (right-click pastes), and press Enter:"
         Warn ""
         Warn "     $reRun"
         Warn ""
