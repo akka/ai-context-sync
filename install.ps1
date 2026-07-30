@@ -1,12 +1,17 @@
-# install.ps1 — Install claude-context-sync on Windows
+# install.ps1 - Install claude-context-sync on Windows
 #
 # Usage (run as your normal user in PowerShell):
 #   .\install.ps1 -Key "YOUR_API_KEY"
 #   .\install.ps1 -Key "YOUR_API_KEY" -Url "https://claude-contexts.akka.io"
 #
-# The API key is provided by IT/DevEx — it is NOT a GitHub token.
+# The API key is provided by IT/DevEx - it is NOT a GitHub token.
 #
 # Requirements: Python 3.8+  (https://python.org/downloads)
+#
+# NOTE: This file is intentionally ASCII-only. Windows PowerShell 5.1 (the
+# default powershell.exe) reads BOM-less scripts as the system ANSI code page,
+# so non-ASCII characters in comments/strings become mojibake and break the
+# parser before anything runs. Keep it ASCII unless the file is saved with a BOM.
 
 param(
     [string]$Key = "",
@@ -30,7 +35,7 @@ function Info  { param($m) Write-Host "  [INFO]  $m" -ForegroundColor Cyan }
 function Warn  { param($m) Write-Host "  [WARN]  $m" -ForegroundColor Yellow }
 function Fail  { param($m) Write-Host "  [ERROR] $m" -ForegroundColor Red; exit 1 }
 
-# ── Python check ──────────────────────────────────────────────────────────────
+# --- Python check -------------------------------------------------------------
 function Find-Python {
     foreach ($cmd in @("python", "python3", "py")) {
         try {
@@ -48,26 +53,26 @@ function Find-Python {
 }
 
 Write-Host ""
-Write-Host "══════════════════════════════════════════" -ForegroundColor Green
-Write-Host "  Claude Context Sync — Windows Installer" -ForegroundColor Green
-Write-Host "══════════════════════════════════════════" -ForegroundColor Green
+Write-Host "==========================================" -ForegroundColor Green
+Write-Host "  Claude Context Sync - Windows Installer" -ForegroundColor Green
+Write-Host "==========================================" -ForegroundColor Green
 Write-Host ""
 
 $PythonPath = Find-Python
 Info "Using Python: $PythonPath"
 
-# ── Create ~/.claude ──────────────────────────────────────────────────────────
+# --- Create ~/.claude ---------------------------------------------------------
 if (-not (Test-Path $ClaudeDir)) {
     New-Item -ItemType Directory -Path $ClaudeDir | Out-Null
 }
 
-# ── Copy or download script ───────────────────────────────────────────────────
+# --- Copy or download script --------------------------------------------------
 $LocalScript = Join-Path $PSScriptRoot $ScriptName
 if (Test-Path $LocalScript) {
-    Info "Copying $ScriptName from current directory…"
+    Info "Copying $ScriptName from current directory..."
     Copy-Item $LocalScript $InstallPath -Force
 } else {
-    Info "Downloading $ScriptName from GitHub…"
+    Info "Downloading $ScriptName from GitHub..."
     $RawUrl = "https://raw.githubusercontent.com/akka/ai-context-sync/main/$ScriptName"
     try {
         Invoke-WebRequest -Uri $RawUrl -OutFile $InstallPath -UseBasicParsing
@@ -77,37 +82,45 @@ if (Test-Path $LocalScript) {
 }
 Info "Installed script to $InstallPath"
 
-# ── Copy or download cowork watcher ──────────────────────────────────────────
+# --- Copy or download cowork watcher ------------------------------------------
 $LocalWatcher = Join-Path $PSScriptRoot $WatcherName
 if (Test-Path $LocalWatcher) {
-    Info "Copying $WatcherName from current directory…"
+    Info "Copying $WatcherName from current directory..."
     Copy-Item $LocalWatcher $WatcherPath -Force
 } else {
-    Info "Downloading $WatcherName from GitHub…"
+    Info "Downloading $WatcherName from GitHub..."
     $WatcherUrl = "https://raw.githubusercontent.com/akka/ai-context-sync/main/$WatcherName"
     try {
         Invoke-WebRequest -Uri $WatcherUrl -OutFile $WatcherPath -UseBasicParsing
         Info "Installed watcher to $WatcherPath"
     } catch {
-        Warn "Could not download ${WatcherName} — cowork session sync unavailable."
+        Warn "Could not download ${WatcherName} - cowork session sync unavailable."
     }
 }
 
-# ── Write config file ─────────────────────────────────────────────────────────
+# --- Write config file --------------------------------------------------------
+# Write BOM-less UTF-8. Set-Content -Encoding UTF8 on PowerShell 5.1 emits a
+# UTF-8 BOM, which the Python parser would read as part of the first key name
+# (the BOM prefixes "SOURCE_URL") and fail to match. [IO.File]::WriteAllText with a
+# UTF8Encoding($false) writes no BOM. (The Python side also reads with
+# 'utf-8-sig' as a belt-and-suspenders guard.)
+function Write-NoBom {
+    param($Path, $Content)
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $Content, $utf8NoBom)
+}
+
 if ($Key -ne "") {
-    Set-Content -Path $ConfigFile -Value @"
-SOURCE_URL=$Url
-CONTEXT_API_KEY=$Key
-"@ -Encoding UTF8
+    Write-NoBom $ConfigFile "SOURCE_URL=$Url`nCONTEXT_API_KEY=$Key`n"
     Info "Saved config to $ConfigFile"
 } elseif (-not (Test-Path $ConfigFile)) {
-    Set-Content -Path $ConfigFile -Value @"
+    Write-NoBom $ConfigFile @"
 # Claude Context Sync configuration
-# Contact IT for your CONTEXT_API_KEY — do NOT share it.
+# Contact IT for your CONTEXT_API_KEY - do NOT share it.
 SOURCE_URL=$Url
 CONTEXT_API_KEY=YOUR_KEY_HERE
-"@ -Encoding UTF8
-    Warn "API key not provided — edit $ConfigFile and set CONTEXT_API_KEY."
+"@
+    Warn "API key not provided - edit $ConfigFile and set CONTEXT_API_KEY."
 }
 
 # Restrict config file permissions to current user only
@@ -125,8 +138,8 @@ try {
     Warn "Could not restrict config file permissions: $_"
 }
 
-# ── Task Scheduler — daily at 08:00 ──────────────────────────────────────────
-Info "Creating Windows Task Scheduler entry ($TaskName)…"
+# --- Task Scheduler - daily at 08:00 ------------------------------------------
+Info "Creating Windows Task Scheduler entry ($TaskName)..."
 
 $Action  = New-ScheduledTaskAction `
     -Execute $PythonPath `
@@ -150,11 +163,11 @@ Register-ScheduledTask `
     -Description "Daily sync of Claude AI context files from akka.io" `
     -RunLevel  Limited | Out-Null
 
-Info "Scheduled task created — runs daily at 08:00."
+Info "Scheduled task created - runs daily at 08:00."
 
-# ── Task Scheduler — cowork watcher (persistent, restarts on failure) ─────────
+# --- Task Scheduler - cowork watcher (persistent, restarts on failure) --------
 if (Test-Path $WatcherPath) {
-    Info "Creating cowork watcher task ($WatcherTask)…"
+    Info "Creating cowork watcher task ($WatcherTask)..."
 
     $WatcherAction = New-ScheduledTaskAction `
         -Execute $PythonPath `
@@ -171,23 +184,42 @@ if (Test-Path $WatcherPath) {
 
     Unregister-ScheduledTask -TaskName $WatcherTask -Confirm:$false -ErrorAction SilentlyContinue
 
-    Register-ScheduledTask `
-        -TaskName    $WatcherTask `
-        -Action      $WatcherAction `
-        -Trigger     $WatcherTrigger `
-        -Settings    $WatcherSettings `
-        -Description "Watches for new Claude cowork sessions and injects org context" `
-        -RunLevel    Limited | Out-Null
+    # Registering the AtLogOn / zero-timeout watcher can fail with "Access is
+    # denied" (HRESULT 0x80070005) on machines where policy requires elevation
+    # for that trigger type, even though the time-triggered daily task above is
+    # allowed. Catch it so the installer reports the truth instead of a false
+    # success, and so the (working) daily sync is not lost to an aborted script.
+    $watcherRegistered = $false
+    try {
+        Register-ScheduledTask `
+            -TaskName    $WatcherTask `
+            -Action      $WatcherAction `
+            -Trigger     $WatcherTrigger `
+            -Settings    $WatcherSettings `
+            -Description "Watches for new Claude cowork sessions and injects org context" `
+            -RunLevel    Limited `
+            -ErrorAction Stop | Out-Null
+        $watcherRegistered = $true
+    } catch {
+        Warn "Could not register cowork watcher task: $_"
+        Warn "The daily context sync is installed and unaffected."
+        Warn "Cowork context injection will NOT run automatically on this machine."
+        Warn "This usually means the watcher's at-logon trigger needs elevation -"
+        Warn "re-run this installer from an elevated PowerShell (Run as Administrator)"
+        Warn "to enable it, or start it manually:  python `"$WatcherPath`""
+    }
 
-    # Start it immediately
-    Start-ScheduledTask -TaskName $WatcherTask -ErrorAction SilentlyContinue
-    Info "Cowork watcher task created and started."
+    if ($watcherRegistered) {
+        # Start it immediately
+        Start-ScheduledTask -TaskName $WatcherTask -ErrorAction SilentlyContinue
+        Info "Cowork watcher task created and started."
+    }
 }
 
-# ── First run ─────────────────────────────────────────────────────────────────
+# --- First run ----------------------------------------------------------------
 if ($Key -ne "") {
     Write-Host ""
-    Info "Running initial sync…"
+    Info "Running initial sync..."
     & $PythonPath $InstallPath
 } else {
     Write-Host ""
