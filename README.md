@@ -81,6 +81,15 @@ Asset limits:
 
 ---
 
+## Running the tests
+
+```bash
+python3 -m unittest discover -s tests   # sync client
+cd worker && npm test                   # Cloudflare Worker (Node 20+, no dependencies)
+```
+
+---
+
 ## Part 1 — Deploy the Cloudflare Worker (IT / admin, one-time)
 
 ### Prerequisites
