@@ -25,10 +25,10 @@ const CACHE_TTL_SEC = 90000; // KV edge TTL (~25 hours — longer than cron inte
 // Matches the ~/.claude/ layout directly — no path transformation needed.
 const INCLUDE_TOPS = new Set(["contexts", "skills", "commands"]);
 
-// Text files are fetched in one GraphQL call. Binary files (logos, brand assets)
-// are fetched one REST call each and stored base64-encoded.
-const TEXT_EXTS        = [".md", ".svg"];
-const BINARY_EXTS      = [".png", ".jpg", ".jpeg"];
+// Markdown is fetched in one GraphQL call. Logos and other brand assets, SVG included,
+// are fetched one REST call each and stored base64-encoded, so their bytes stay exact.
+const TEXT_EXTS        = [".md"];
+const BINARY_EXTS      = [".png", ".jpg", ".jpeg", ".svg"];
 const MAX_BINARY_BYTES = 1_000_000;
 const CONTENT_TYPES = {
   ".md": "text/markdown; charset=utf-8",
@@ -159,10 +159,15 @@ async function syncFromGitHub(env) {
   }
 
   // One REST subrequest per binary file (Workers allow 50 subrequests per invocation on the free plan)
-  const binaries = await Promise.all(binaryBlobs.map(async (b) => {
+  const results = await Promise.allSettled(binaryBlobs.map(async (b) => {
     const blob = await ghFetch(`/repos/${GITHUB_REPO}/git/blobs/${b.sha}`, env.GITHUB_TOKEN);
     return { path: b.path, size: blob.size, base64: blob.content.replace(/\s/g, "") };
   }));
+  const binaries = [];
+  results.forEach((result, i) => {
+    if (result.status === "fulfilled") binaries.push(result.value);
+    else console.error(`  skipping ${binaryBlobs[i].path}: ${result.reason?.message}`);
+  });
   for (const { path, size, base64 } of binaries) {
     await env.CONTEXTS_KV.put(`file:${path}`, base64, { expirationTtl: CACHE_TTL_SEC });
     manifest.files[path] = { path, size, content: base64, encoding: "base64" };

@@ -150,10 +150,10 @@ def http_get(url: str, headers: dict[str, str]) -> bytes:
 # Top-level directories under ~/.claude/ that we manage.
 MANAGED_TOPS = {"contexts", "skills", "commands"}
 
-# File types we sync. Text files are written as UTF-8; binary files (logos and
-# other brand assets) are written byte for byte.
-TEXT_EXTENSIONS   = {".md", ".svg"}
-BINARY_EXTENSIONS = {".png", ".jpg", ".jpeg"}
+# File types we sync. Markdown is written as UTF-8; logos and other brand assets
+# (SVG included) are written byte for byte.
+TEXT_EXTENSIONS   = {".md"}
+BINARY_EXTENSIONS = {".png", ".jpg", ".jpeg", ".svg"}
 
 
 def is_synced_type(path: str) -> bool:
