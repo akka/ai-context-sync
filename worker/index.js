@@ -2,8 +2,9 @@
  * Cloudflare Worker — Claude Context Distribution
  *
  * Responsibilities:
- *  - Cron trigger: fetch all .md files from the private GitHub repo, store in KV
- *  - HTTP GET /manifest.json  → returns JSON index of all context files + their content
+ *  - Cron trigger: fetch all synced files (.md, .svg, .png, .jpg) from the private GitHub repo, store in KV
+ *  - HTTP GET /manifest.json  → returns JSON index of all synced files + their content
+ *                               (binary files are base64, marked encoding: "base64")
  *  - HTTP GET /contexts/*     → returns a single raw context file
  *  - All HTTP endpoints require  Authorization: Bearer <CONTEXT_API_KEY>
  *
@@ -23,6 +24,24 @@ const CACHE_TTL_SEC = 90000; // KV edge TTL (~25 hours — longer than cron inte
 // Top-level directories to include from org-ai-contexts.
 // Matches the ~/.claude/ layout directly — no path transformation needed.
 const INCLUDE_TOPS = new Set(["contexts", "skills", "commands"]);
+
+// Text files are fetched in one GraphQL call. Binary files (logos, brand assets)
+// are fetched one REST call each and stored base64-encoded.
+const TEXT_EXTS        = [".md", ".svg"];
+const BINARY_EXTS      = [".png", ".jpg", ".jpeg"];
+const MAX_BINARY_BYTES = 1_000_000;
+const CONTENT_TYPES = {
+  ".md": "text/markdown; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+};
+
+function extOf(path) {
+  const dot = path.lastIndexOf(".");
+  return dot < 0 ? "" : path.slice(dot).toLowerCase();
+}
 
 // ── KV key constants ──────────────────────────────────────────────────────────
 const MANIFEST_KEY  = "__manifest__";
@@ -91,43 +110,63 @@ async function syncFromGitHub(env) {
     env.GITHUB_TOKEN
   );
 
-  const mdBlobs = tree.tree.filter((item) => {
-    if (item.type !== "blob" || !item.path.endsWith(".md")) return false;
-    const top = item.path.split("/")[0];
-    return INCLUDE_TOPS.has(top);
+  const managed = tree.tree.filter(
+    (item) => item.type === "blob" && INCLUDE_TOPS.has(item.path.split("/")[0])
+  );
+  const mdBlobs = managed.filter((item) => TEXT_EXTS.includes(extOf(item.path)));
+  const binaryBlobs = managed.filter((item) => {
+    if (!BINARY_EXTS.includes(extOf(item.path))) return false;
+    if (item.size > MAX_BINARY_BYTES) {
+      console.warn(`  skipping ${item.path}: ${item.size} bytes exceeds ${MAX_BINARY_BYTES}`);
+      return false;
+    }
+    return true;
   });
 
-  console.log(`Found ${mdBlobs.length} matching .md file(s)`);
+  console.log(`Found ${mdBlobs.length} text file(s) and ${binaryBlobs.length} binary file(s)`);
 
-  if (mdBlobs.length === 0) {
+  if (mdBlobs.length === 0 && binaryBlobs.length === 0) {
     const manifest = { files: {}, synced_at: new Date().toISOString() };
     await env.CONTEXTS_KV.put(MANIFEST_KEY, JSON.stringify(manifest), { expirationTtl: CACHE_TTL_SEC });
     await env.CONTEXTS_KV.put(SYNCED_AT_KEY, manifest.synced_at);
     return manifest;
   }
 
-  // Subrequest 2: GraphQL with one alias per blob — fetches all file contents in one request
-  const aliases = mdBlobs.map((b, i) =>
-    `f${i}: object(oid: "${b.sha}") { ... on Blob { text } }`
-  ).join("\n");
-
-  const gqlData = await ghGraphQL(`
-    {
-      repository(owner: "${GITHUB_REPO.split("/")[0]}", name: "${GITHUB_REPO.split("/")[1]}") {
-        ${aliases}
-      }
-    }
-  `, env.GITHUB_TOKEN);
-
   const manifest = { files: {}, synced_at: new Date().toISOString() };
 
-  // KV puts are binding calls, not fetch subrequests — they don't count toward the limit
-  for (let i = 0; i < mdBlobs.length; i++) {
-    const path = mdBlobs[i].path;
-    const text = gqlData?.repository?.[`f${i}`]?.text ?? "";
-    await env.CONTEXTS_KV.put(`file:${path}`, text, { expirationTtl: CACHE_TTL_SEC });
-    manifest.files[path] = { path, size: text.length, content: text };
-    console.log(`  stored ${path} (${text.length} bytes)`);
+  // Subrequest 2: GraphQL with one alias per blob — fetches all text contents in one request
+  if (mdBlobs.length > 0) {
+    const aliases = mdBlobs.map((b, i) =>
+      `f${i}: object(oid: "${b.sha}") { ... on Blob { text } }`
+    ).join("\n");
+
+    const gqlData = await ghGraphQL(`
+      {
+        repository(owner: "${GITHUB_REPO.split("/")[0]}", name: "${GITHUB_REPO.split("/")[1]}") {
+          ${aliases}
+        }
+      }
+    `, env.GITHUB_TOKEN);
+
+    // KV puts are binding calls, not fetch subrequests — they don't count toward the limit
+    for (let i = 0; i < mdBlobs.length; i++) {
+      const path = mdBlobs[i].path;
+      const text = gqlData?.repository?.[`f${i}`]?.text ?? "";
+      await env.CONTEXTS_KV.put(`file:${path}`, text, { expirationTtl: CACHE_TTL_SEC });
+      manifest.files[path] = { path, size: text.length, content: text, encoding: "utf-8" };
+      console.log(`  stored ${path} (${text.length} bytes)`);
+    }
+  }
+
+  // One REST subrequest per binary file (Workers allow 50 subrequests per invocation on the free plan)
+  const binaries = await Promise.all(binaryBlobs.map(async (b) => {
+    const blob = await ghFetch(`/repos/${GITHUB_REPO}/git/blobs/${b.sha}`, env.GITHUB_TOKEN);
+    return { path: b.path, size: blob.size, base64: blob.content.replace(/\s/g, "") };
+  }));
+  for (const { path, size, base64 } of binaries) {
+    await env.CONTEXTS_KV.put(`file:${path}`, base64, { expirationTtl: CACHE_TTL_SEC });
+    manifest.files[path] = { path, size, content: base64, encoding: "base64" };
+    console.log(`  stored ${path} (${size} bytes, base64)`);
   }
 
   await env.CONTEXTS_KV.put(MANIFEST_KEY, JSON.stringify(manifest), {
@@ -135,7 +174,7 @@ async function syncFromGitHub(env) {
   });
   await env.CONTEXTS_KV.put(SYNCED_AT_KEY, manifest.synced_at);
 
-  console.log(`Sync complete. ${mdBlobs.length} files stored in KV.`);
+  console.log(`Sync complete. ${Object.keys(manifest.files).length} files stored in KV.`);
   return manifest;
 }
 
@@ -184,8 +223,12 @@ async function handleRequest(request, env) {
         headers: { "Content-Type": "application/json" },
       });
     }
-    return new Response(content, {
-      headers: { "Content-Type": "text/markdown; charset=utf-8" },
+    const ext = extOf(filePath);
+    const body = BINARY_EXTS.includes(ext)
+      ? Uint8Array.from(atob(content), (c) => c.charCodeAt(0))
+      : content;
+    return new Response(body, {
+      headers: { "Content-Type": CONTENT_TYPES[ext] ?? "text/plain; charset=utf-8" },
     });
   }
 

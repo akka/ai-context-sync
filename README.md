@@ -64,6 +64,11 @@ commands/               ← slash commands available in every session
 The Cloudflare Worker reads these paths directly and serves them as-is.
 The sync script installs each file to the same relative path under `~/.claude/`.
 
+Synced file types: `.md`, `.svg` (text) and `.png`, `.jpg`, `.jpeg` (binary, sent as base64
+in the manifest and written byte for byte). Binary files over 1 MB are skipped. Each binary
+file costs the Worker one GitHub subrequest per sync, so keep assets few (50 subrequests per
+run on the Workers free plan).
+
 ---
 
 ## Part 1 — Deploy the Cloudflare Worker (IT / admin, one-time)
