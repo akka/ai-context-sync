@@ -43,6 +43,7 @@ The script is idempotent — safe to run repeatedly via a scheduler.
 """
 
 import argparse
+import base64
 import json
 import logging
 import os
@@ -52,7 +53,7 @@ import shutil
 import sys
 import urllib.error
 import urllib.request
-from typing import Optional
+from typing import Optional, Union
 
 # ── Defaults ───────────────────────────────────────────────────────────────────
 
@@ -149,6 +150,19 @@ def http_get(url: str, headers: dict[str, str]) -> bytes:
 # Top-level directories under ~/.claude/ that we manage.
 MANAGED_TOPS = {"contexts", "skills", "commands"}
 
+# File types we sync. Markdown is written as UTF-8; logos and other brand assets
+# (SVG included) are written byte for byte.
+TEXT_EXTENSIONS   = {".md"}
+BINARY_EXTENSIONS = {".png", ".jpg", ".jpeg", ".svg"}
+
+
+def is_synced_type(path: str) -> bool:
+    return pathlib.PurePosixPath(path).suffix.lower() in TEXT_EXTENSIONS | BINARY_EXTENSIONS
+
+
+def is_binary(path: str) -> bool:
+    return pathlib.PurePosixPath(path).suffix.lower() in BINARY_EXTENSIONS
+
 
 def dest_for(path: str) -> Optional[pathlib.Path]:
     """
@@ -223,7 +237,7 @@ def backup_existing_files(dry_run: bool) -> None:
 
 # ── Install helpers ────────────────────────────────────────────────────────────
 
-def install_file(path: str, content: str, dry_run: bool) -> Optional[pathlib.Path]:
+def install_file(path: str, content: Union[str, bytes], dry_run: bool) -> Optional[pathlib.Path]:
     """Write a single file to ~/.claude/<path>. Returns dest or None if skipped."""
     dest = dest_for(path)
     if dest is None:
@@ -233,11 +247,21 @@ def install_file(path: str, content: str, dry_run: bool) -> Optional[pathlib.Pat
     log.info("  %s → %s", path, dest)
     if not dry_run:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(content, encoding="utf-8")
+        if isinstance(content, bytes):
+            dest.write_bytes(content)
+        else:
+            dest.write_text(content, encoding="utf-8")
     return dest
 
 
 # ── Mode 1: Cloudflare Worker ──────────────────────────────────────────────────
+
+def decode_manifest_content(meta: dict) -> Union[str, bytes]:
+    """Manifest entries carry text as-is and binary files as base64."""
+    if meta.get("encoding") == "base64":
+        return base64.b64decode(meta["content"])
+    return meta["content"]
+
 
 def sync_from_worker(source_url: str, api_key: str, dry_run: bool) -> None:
     """Download manifest from the Cloudflare Worker and install contexts."""
@@ -262,8 +286,7 @@ def sync_from_worker(source_url: str, api_key: str, dry_run: bool) -> None:
     context_paths: list[str] = []
 
     for path, meta in files.items():
-        content: str = meta["content"]
-        dest = install_file(path, content, dry_run)
+        dest = install_file(path, decode_manifest_content(meta), dry_run)
         if dest and path.startswith("contexts/"):
             context_paths.append(path)
 
@@ -296,31 +319,32 @@ def sync_from_github(
     if tree_data.get("truncated"):
         log.warning("GitHub tree response was truncated — some files may be missing.")
 
-    md_blobs = [
+    blobs = [
         item for item in tree_data["tree"]
         if item["type"] == "blob"
-        and item["path"].endswith(".md")
+        and is_synced_type(item["path"])
         and item["path"].split("/")[0] in MANAGED_TOPS
     ]
 
-    if not md_blobs:
-        log.warning("No managed .md files found in repository — nothing to sync.")
+    if not blobs:
+        log.warning("No managed files found in repository — nothing to sync.")
         return
 
-    log.info("Found %d .md file(s)", len(md_blobs))
+    log.info("Found %d file(s)", len(blobs))
 
     backup_existing_files(dry_run)
 
     context_paths: list[str] = []
 
-    for blob in md_blobs:
+    for blob in blobs:
         path: str = blob["path"]
         raw_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{path}"
         log.info("  downloading %s", path)
-        content = http_get(raw_url, {
+        data = http_get(raw_url, {
             "Authorization": f"Bearer {token}",
             "User-Agent": "claude-context-sync/1.0",
-        }).decode("utf-8")
+        })
+        content = data if is_binary(path) else data.decode("utf-8")
 
         dest = install_file(path, content, dry_run)
         if dest and path.startswith("contexts/"):

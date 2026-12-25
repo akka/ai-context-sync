@@ -64,6 +64,30 @@ commands/               ← slash commands available in every session
 The Cloudflare Worker reads these paths directly and serves them as-is.
 The sync script installs each file to the same relative path under `~/.claude/`.
 
+Synced file types: `.md` (text) and `.png`, `.jpg`, `.jpeg`, `.svg` (assets, sent as base64
+in the manifest and written byte for byte).
+
+Asset limits:
+
+- Assets over 1 MB are skipped and never reach employees (a warning is logged by the Worker).
+- An asset that fails to download during a sync is skipped for that run only. The rest of the
+  sync still completes, and clients keep any copy they already have.
+- Each asset costs the Worker one GitHub subrequest per sync (50 per run on the Workers free
+  plan), so keep assets few.
+- The whole manifest, assets included, is one KV value (25 MiB limit) that every client
+  downloads on each sync. There is no total budget check yet. If assets grow past a few MB,
+  consider serving them from their own endpoint (per-file KV keys with ETag caching) instead of
+  inlining them in the manifest.
+
+---
+
+## Running the tests
+
+```bash
+python3 -m unittest discover -s tests   # sync client
+cd worker && npm test                   # Cloudflare Worker (Node 20+, no dependencies)
+```
+
 ---
 
 ## Part 1 — Deploy the Cloudflare Worker (IT / admin, one-time)
