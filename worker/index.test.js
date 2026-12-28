@@ -38,14 +38,33 @@ function fakeGitHub({ failShas = [] } = {}) {
 
 function fakeEnv() {
   const store = new Map();
+  const ttls = new Map();
   return {
     GITHUB_TOKEN: "t",
     CONTEXT_API_KEY: "key",
+    ttls,
     CONTEXTS_KV: {
-      put: async (k, v) => store.set(k, v),
+      put: async (k, v, options) => {
+        store.set(k, v);
+        ttls.set(k, options?.expirationTtl);
+      },
       get: async (k) => store.get(k) ?? null,
     },
   };
+}
+
+const SEVEN_DAYS_SEC = 7 * 24 * 60 * 60;
+
+function rateLimitedGitHub() {
+  return async () => ({ ok: false, status: 403, text: async () => "API rate limit exceeded" });
+}
+
+function postSync(env) {
+  return worker.fetch(
+    new Request("https://worker.test/sync", { method: "POST", headers: { Authorization: "Bearer key" } }),
+    env,
+    {}
+  );
 }
 
 function request(path, key = "key") {
@@ -112,4 +131,28 @@ test("single-file endpoint returns exact bytes with the right content type", asy
 test("requests without the API key are rejected", async () => {
   const res = await worker.fetch(request("/manifest.json", "wrong"), fakeEnv(), {});
   assert.equal(res.status, 401);
+});
+
+test("a failed sync keeps serving the last good manifest", async () => {
+  const env = fakeEnv();
+  globalThis.fetch = fakeGitHub();
+  const before = await syncedManifest(env);
+
+  globalThis.fetch = rateLimitedGitHub();
+  const failed = await postSync(env);
+  assert.equal(failed.status, 500);
+
+  const after = await syncedManifest(env);
+  assert.deepEqual(after, before);
+});
+
+test("cached manifest and files outlive an outage of several days", async () => {
+  const env = fakeEnv();
+  globalThis.fetch = fakeGitHub();
+  await syncedManifest(env);
+
+  assert.ok(env.ttls.get("__manifest__") >= SEVEN_DAYS_SEC);
+  for (const [key, ttl] of env.ttls) {
+    if (key.startsWith("file:")) assert.ok(ttl >= SEVEN_DAYS_SEC, key);
+  }
 });

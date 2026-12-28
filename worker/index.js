@@ -19,7 +19,7 @@
 // ── Config (edit these or move to env vars) ───────────────────────────────────
 const GITHUB_REPO   = "akka/org-ai-contexts";
 const GITHUB_BRANCH = "main";
-const CACHE_TTL_SEC = 90000; // KV edge TTL (~25 hours — longer than cron interval)
+const CACHE_TTL_SEC = 30 * 24 * 60 * 60; // a failed sync leaves the last good manifest served for up to 30 days
 
 // Top-level directories to include from org-ai-contexts.
 // Matches the ~/.claude/ layout directly — no path transformation needed.

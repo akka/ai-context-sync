@@ -64,6 +64,9 @@ commands/               ← slash commands available in every session
 The Cloudflare Worker reads these paths directly and serves them as-is.
 The sync script installs each file to the same relative path under `~/.claude/`.
 
+The Worker keeps the last good manifest for 30 days. If a sync fails (for example a GitHub
+rate limit), clients keep receiving the previous manifest until a later sync succeeds.
+
 Synced file types: `.md` (text) and `.png`, `.jpg`, `.jpeg`, `.svg` (assets, sent as base64
 in the manifest and written byte for byte).
 
